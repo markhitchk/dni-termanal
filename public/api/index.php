@@ -143,6 +143,38 @@ if ($path === '/api/dni/session') {
     dni_json(200, dni_embedded_authorized_session_payload() + dni_public_runtime_status());
 }
 
+if ($path === '/api/dni/presence') {
+    dni_require_method('POST');
+    // Same-origin only: presence is written for the caller's own PHP
+    // session, and a cross-site form must not be able to forge beats.
+    $origin = trim((string)($_SERVER['HTTP_ORIGIN'] ?? ''));
+    if ($origin !== '') {
+        $originHost = parse_url($origin, PHP_URL_HOST);
+        $requestHost = preg_replace('/:\d+$/', '', trim((string)($_SERVER['HTTP_HOST'] ?? '')));
+        if (!is_string($originHost) || !hash_equals(strtolower((string)$requestHost), strtolower($originHost))) {
+            dni_json(403, ['ok' => false, 'error' => 'Cross-origin presence is not accepted.']);
+        }
+    }
+    require_once __DIR__ . '/../../server/php/dni-presence.php';
+    try {
+        $db = dni_embedded_transaction();
+        $user = dni_embedded_current_user($db);
+        $result = dni_presence_record(
+            dni_read_json_body(),
+            $user === null ? null : (int)$user['id'],
+            session_id(),
+            $_SERVER
+        );
+        dni_json(200, $result);
+    } catch (RuntimeException $error) {
+        $status = (int)$error->getCode();
+        dni_json($status >= 400 && $status < 600 ? $status : 500, [
+            'ok' => false,
+            'error' => $status >= 400 && $status < 600 ? $error->getMessage() : 'Presence unavailable.',
+        ]);
+    }
+}
+
 if ($path === '/api/dni/dashboard') {
     require dirname(__DIR__) . '/dashboard-data.php';
     exit;

@@ -3,6 +3,7 @@ const path = require('path');
 
 const pairs = [
   ['public/src/js/script.js', 'public/dist/app.js'],
+  ['public/src/js/presence.js', 'public/dist/presence.js'],
   ['public/src/js/terminal-session-guard.js', 'public/dist/terminal-session-guard.js'],
   ['public/src/js/terminal-error-modal.js', 'public/dist/terminal-error-modal.js'],
   ['public/src/js/terminal-developer-login.js', 'public/dist/terminal-developer-login.js'],

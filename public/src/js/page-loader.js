@@ -106,6 +106,9 @@
     window.setTimeout(() => {
       loader.remove();
       installTerminalVersionNormalizer();
+      // Live presence runs on every route, independent of the app modules,
+      // so Admin sees who is actually on the site right now.
+      loadModule('dist/presence.js');
       loadModule('dist/terminal-error-modal.js', () => {
         loadModule('src/js/session-expiry.js');
         loadModule('src/js/citizen-access.js');

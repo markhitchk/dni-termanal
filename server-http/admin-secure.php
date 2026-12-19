@@ -129,6 +129,23 @@ try {
     $actorLevel = (int)dni_embedded_effective_clearance_state($actor)['level'];
 
     if ($method === 'GET' && $action === 'bootstrap') dni_json(200, dni_admin_secure_bootstrap());
+    if ($method === 'GET' && $action === 'presence') {
+        // Real live telemetry: who is actually on the site right now, not
+        // merely who has a login session. Same clearance visibility rule as
+        // the user database; guests carry no account data.
+        require_once __DIR__ . '/../server/php/dni-presence.php';
+        $usersById = [];
+        $visibleUserIds = [];
+        foreach ($db['users'] as $user) {
+            $usersById[(int)$user['id']] = $user;
+            if (dni_admin_secure_user_visible($actor, $user)) $visibleUserIds[(int)$user['id']] = true;
+        }
+        $tabId = trim((string)($_GET['tab'] ?? ''));
+        $selfKey = preg_match('/^[A-Za-z0-9_-]{8,64}$/D', $tabId)
+            ? dni_presence_key(session_id(), $tabId)
+            : '';
+        dni_json(200, dni_presence_admin_snapshot($usersById, $visibleUserIds, $selfKey));
+    }
     if ($method !== 'POST') dni_json(405, ['ok' => false, 'error' => 'Unsupported DNI Admin database operation.']);
     dni_require_csrf();
     $body = dni_read_json_body();
