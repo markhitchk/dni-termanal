@@ -12,6 +12,7 @@ require_once dirname(__DIR__, 2) . '/server/php/dni.php';
 require_once dirname(__DIR__, 2) . '/server/php/dni-embedded.php';
 require_once dirname(__DIR__, 2) . '/server/php/dni-operations.php';
 require_once dirname(__DIR__, 2) . '/server/php/dni-bounty.php';
+require_once dirname(__DIR__, 2) . '/server/php/dni-companion.php';
 
 function migration_result(array $payload, int $exitCode = 0): never
 {
@@ -74,6 +75,8 @@ try {
     $pdo = dni_embedded_sqlite();
     DniOperations::schema($pdo);
     DniBounty::schema($pdo);
+    // Companion side tables: idempotent and safe while DNI_COMPANION_ENABLED is off.
+    dni_companion_ensure_schema($pdo);
     $integrity = (string)$pdo->query('PRAGMA integrity_check')->fetchColumn();
     if ($integrity !== 'ok') {
         throw new RuntimeException('SQLite integrity_check failed: ' . $integrity);

@@ -295,6 +295,148 @@ if ($adminStatusRoute) {
     dni_json($user === null ? 401 : ($admin ? 200 : 403), $payload);
 }
 
+
+// ---- DNI Companion (flag-gated, default OFF: routes 404 until enabled) ----
+// Token routes are for the desktop app (no session cookie); session routes
+// are for companion.php pages. See server/php/dni-companion.php.
+if (str_starts_with($path, '/api/dni/telemetry/') || str_starts_with($path, '/api/dni/companion/')) {
+    require_once __DIR__ . '/../../server/php/dni-companion.php';
+    if (!dni_companion_enabled()) {
+        dni_json(404, ['ok' => false, 'error' => 'Unknown DNI API endpoint.']);
+    }
+    $companionPdo = dni_embedded_sqlite();
+    dni_companion_ensure_schema($companionPdo);
+    $companionNow = dni_companion_now_ms();
+
+    $companionTokenMember = static function () use ($companionPdo, $companionNow): string {
+        $memberId = dni_companion_authenticate_token(
+            $companionPdo,
+            $_SERVER['HTTP_AUTHORIZATION'] ?? null,
+            $companionNow,
+            $_SERVER['HTTP_X_DNI_TOKEN'] ?? null
+        );
+        if ($memberId === null) {
+            dni_json(401, ['ok' => false, 'error' => 'Invalid or revoked DNI token.']);
+        }
+        return $memberId;
+    };
+    $companionSessionUser = static function (): array {
+        $db = dni_embedded_transaction();
+        $user = dni_embedded_current_user($db);
+        if ($user === null) {
+            dni_json(401, ['ok' => false, 'error' => 'Discord sign-in required.', 'loginUrl' => '/auth/discord/login?next=/companion.php']);
+        }
+        if (dni_is_citizen_user($user)) {
+            dni_json(403, dni_citizen_restricted_payload('Companion system'));
+        }
+        return $user;
+    };
+    $companionBody = static function (): array {
+        if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 16384) {
+            dni_json(413, ['ok' => false, 'error' => 'Request body too large.']);
+        }
+        return dni_read_json_body();
+    };
+
+    $tokenRoutes = [
+        '/api/dni/telemetry/heartbeat' => 'dni_companion_handle_heartbeat',
+        '/api/dni/telemetry/event' => 'dni_companion_handle_event',
+        '/api/dni/telemetry/ready' => 'dni_companion_ready_response',
+        '/api/dni/telemetry/session-summary' => 'dni_companion_handle_session_summary',
+    ];
+    if (isset($tokenRoutes[$path])) {
+        dni_require_method('POST');
+        $memberId = $companionTokenMember();
+        [$status, $response] = $tokenRoutes[$path]($companionPdo, $memberId, $companionBody(), $companionNow);
+        dni_json($status, ['ok' => $status < 400] + $response);
+    }
+
+    if ($path === '/api/dni/telemetry/roster') {
+        dni_require_method('GET');
+        $user = $companionSessionUser();
+        [$status, $response] = dni_companion_roster($companionPdo, dni_companion_member_id($user), $companionNow);
+        dni_json($status, $response);
+    }
+
+    if ($path === '/api/dni/companion/token') {
+        $user = $companionSessionUser();
+        $memberId = dni_companion_member_id($user);
+        if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'GET') {
+            $tokenStatus = dni_companion_token_status($companionPdo, $memberId);
+            dni_json(200, ['ok' => true, 'active' => $tokenStatus !== null, 'status' => $tokenStatus]);
+        }
+        dni_require_method('POST');
+        dni_require_csrf();
+        $action = (string)($companionBody()['action'] ?? '');
+        if ($action === 'generate') {
+            $token = dni_companion_token_generate($companionPdo, $memberId, $companionNow);
+            dni_json(200, ['ok' => true, 'token' => $token, 'note' => 'Shown once. Paste it into DNI Companion > Connect. Generating again revokes this token.']);
+        }
+        if ($action === 'revoke') {
+            dni_companion_token_revoke($companionPdo, $memberId, $companionNow);
+            dni_json(200, ['ok' => true, 'revoked' => true]);
+        }
+        dni_json(400, ['ok' => false, 'error' => 'action must be generate or revoke.']);
+    }
+
+    if ($path === '/api/dni/companion/distress') {
+        dni_require_method('GET');
+        $companionSessionUser();
+        dni_json(200, ['ok' => true, 'distress' => dni_companion_active_distress($companionPdo)]);
+    }
+
+    if ($path === '/api/dni/companion/distress/claim' || $path === '/api/dni/companion/distress/resolve') {
+        dni_require_method('POST');
+        $user = $companionSessionUser();
+        dni_require_csrf();
+        $distressId = (int)($companionBody()['id'] ?? 0);
+        if ($distressId <= 0) {
+            dni_json(400, ['ok' => false, 'error' => 'id required.']);
+        }
+        if (str_ends_with($path, '/claim')) {
+            if (!dni_companion_can_claim($user)) {
+                dni_json(403, ['ok' => false, 'error' => 'Services responder authorization required to claim distress.']);
+            }
+            [$status, $response] = dni_companion_claim_distress($companionPdo, $distressId, dni_companion_member_id($user), $companionNow);
+        } else {
+            [$status, $response] = dni_companion_resolve_distress(
+                $companionPdo, $distressId, dni_companion_member_id($user), $companionNow,
+                dni_companion_can_claim($user)
+            );
+        }
+        dni_json($status, ['ok' => $status < 400] + $response);
+    }
+
+    if ($path === '/api/dni/companion/ops') {
+        dni_require_method('GET');
+        $companionSessionUser();
+        dni_json(200, ['ok' => true, 'op' => dni_companion_current_op($companionPdo)]);
+    }
+
+    if ($path === '/api/dni/companion/ops/ready-check') {
+        dni_require_method('POST');
+        $user = $companionSessionUser();
+        dni_require_csrf();
+        [$status, $response] = dni_companion_create_op(
+            $companionPdo, dni_companion_member_id($user),
+            (string)($companionBody()['name'] ?? ''), $companionNow
+        );
+        dni_json($status, ['ok' => $status < 400] + $response);
+    }
+
+    if ($path === '/api/dni/companion/ops/ready') {
+        dni_require_method('POST');
+        $user = $companionSessionUser();
+        dni_require_csrf();
+        [$status, $response] = dni_companion_ready_response(
+            $companionPdo, dni_companion_member_id($user), $companionBody(), $companionNow
+        );
+        dni_json($status, ['ok' => $status < 400] + $response);
+    }
+
+    dni_json(404, ['ok' => false, 'error' => 'Unknown DNI API endpoint.']);
+}
+
 dni_json(404, [
     'ok' => false,
     'error' => 'Unknown DNI API endpoint.',
