@@ -10,6 +10,7 @@ const controllers = [
   'admin-operational-helpers.php',
   'admin-secure.php',
   'clearance-admin.php',
+  'companion.php',
   'dashboard-data.php',
   'discord-role-names.php',
   'documents-data.php',
