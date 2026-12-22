@@ -1,8 +1,8 @@
 {
     "format": 3,
-    "createdAt": "2026-12-09T174834Z",
+    "createdAt": "2026-12-22T112145Z",
     "sourceRepository": "markhitchk/dni-termanal",
-    "sourceCommit": "54118d4d10154aa9577b8a306bf265aa6acc66b6",
+    "sourceCommit": "cdcd8ad3f18133d3dabd3f89cfc77402081a3861",
     "sources": [
         "sqlite"
     ],
